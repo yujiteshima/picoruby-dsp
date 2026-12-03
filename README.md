@@ -43,7 +43,10 @@ spectrum.peak_frequency(sample_rate: 8000)  #=> 439.59...
 |---|---|---|
 | `DSP::Buffer` | `.new(size)`, `#[]`, `#[]=`, `#size`, `#to_a`, `#set_array` | C |
 | | `#hann!`, `#argmax(skip = 0)` | C |
+| | `#mean`, `#remove_mean!` | C |
+| | `#goertzel_rad(omega)`, `#polyfit(degree, first = 0, count = rest)` | C |
 | | `.from_array`, `#each`, `#max` | Ruby |
+| | `#goertzel(freq, sample_rate:)`, `#goertzel_peak(from, to, sample_rate:, steps: 64)` | Ruby over C |
 | `DSP::FFT` | `.new(size)`, `#forward!(buffer)` | C (CMSIS-DSP) |
 | `DSP::Spectrum` | `#magnitude_into(buffer)`, `#size`, `#bins` | C |
 | | `#magnitude`, `#peak_frequency(sample_rate:, min_bin:, mag:)`, `#bin_width` | Ruby |
@@ -68,6 +71,55 @@ loop do
   GC.start                         # the Spectrum is this pass's only garbage
 end
 ```
+
+## One frequency, without the FFT
+
+An FFT of N samples answers at multiples of `sample_rate / N` and nowhere
+else. For a slow signal that is coarse: a 1 m pendulum swings at 0.498 Hz,
+and ten seconds of samples give bins 0.098 Hz apart.
+
+`Buffer#goertzel` evaluates the same sum at any single frequency, and
+`#goertzel_peak` scans a range of them:
+
+```ruby
+buf.remove_mean!.hann!
+f = buf.goertzel_peak(0.2, 2.0, sample_rate: 50, steps: 90)   # 0.02 Hz apart
+```
+
+Same 512 samples, both methods, scored on the g they imply (simulated
+pendulum with 3 mm of sensor noise, six seeds, in
+[picoruby-pono_tsd](https://github.com/yujiteshima/picoruby-pono_tsd)'s
+host tests):
+
+| | error in g |
+|---|---|
+| `FFT#forward!` + `peak_frequency` | −0.8 … −1.2 % |
+| `goertzel_peak` | −0.18 … +0.20 % |
+
+What it costs is `steps + 1` passes over the buffer, so it is for finding
+one tone, not for a spectrum. It allocates nothing, leaves the buffer as it
+was, and takes any length — not only a power of two.
+
+At a bin frequency `goertzel` agrees with `Spectrum#magnitude` (the tests
+hold them equal). The recurrence is Reinsch's form, not the textbook one:
+in float32 the textbook form loses accuracy as the frequency approaches 0
+or Nyquist, which is exactly where this is used. Against a double-precision
+reference at 0.4985 Hz / 200 Hz over 4096 samples, the error is 7 × 10⁻⁷.
+
+`#remove_mean!` is the other half of working at low frequency: a distance
+series rides on its standoff, and that offset leaks into every low
+candidate unless it is taken out first.
+
+## A line or a parabola through the samples
+
+```ruby
+c0, c1, c2 = buf.polyfit(2)            # y = c0 + c1*i + c2*i*i, i in samples
+c0, c1     = buf.polyfit(1, 40, 100)   # 100 samples starting at 40
+```
+
+Least squares, degree 1 or 2, in C and in double. With distance samples of
+a falling object, `2 * c2 * sample_rate**2` is g; with degree 1, `c1 *
+sample_rate` is a speed.
 
 ## Three things worth knowing
 
@@ -144,8 +196,11 @@ checkout, set `CMSIS_DSP_PATH`.
 The same line works in a PicoRuby or a plain mruby `build_config`:
 
 ```ruby
-conf.gem github: 'yujiteshima/picoruby-dsp'
+conf.gem github: 'yujiteshima/picoruby-dsp', branch: 'main'
 ```
+
+`branch:` is not optional: without it mruby clones `master`, and this
+repository has none.
 
 ## License
 

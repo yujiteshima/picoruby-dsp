@@ -11,6 +11,14 @@ module DSP
     def argmax: (?Integer skip) -> Integer
     def each: () { (Float) -> void } -> self
     def max: () -> Float?
+    def mean: () -> Float
+    def remove_mean!: () -> self
+    def goertzel: (Float | Integer freq, sample_rate: Float | Integer) -> Float
+    # omega in radians per sample, 0..pi
+    def goertzel_rad: (Float omega) -> Float
+    def goertzel_peak: (Float | Integer from, Float | Integer to, sample_rate: Float | Integer, ?steps: Integer) -> Float?
+    # [c0, c1] or [c0, c1, c2] for y = c0 + c1*x + c2*x*x, x in samples from first
+    def polyfit: (Integer degree, ?Integer first, ?Integer count) -> Array[Float]
   end
 
   class FFT

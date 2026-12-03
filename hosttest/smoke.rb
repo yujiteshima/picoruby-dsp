@@ -96,6 +96,58 @@ f2 = fft.forward!(DSP::Buffer.from_array(make_signal(1000.0, N, SAMPLE_RATE)).ha
 check (f1 - 440.0).abs < SAMPLE_RATE / N, "peak with reused mag (440)"
 check (f2 - 1000.0).abs < SAMPLE_RATE / N, "peak with reused mag (1000)"
 
+puts "== mean / remove_mean! =="
+b = DSP::Buffer.from_array([1.0, 2.0, 3.0, 6.0])
+check((b.mean - 3.0).abs < 1e-6, "mean")
+b.remove_mean!
+check((b[0] + 2.0).abs < 1e-6 && b.mean.abs < 1e-6, "remove_mean! centres the series")
+
+puts "== goertzel =="
+buf = DSP::Buffer.from_array(make_signal(440.0, N, SAMPLE_RATE))
+ref = fft.forward!(DSP::Buffer.from_array(make_signal(440.0, N, SAMPLE_RATE))).magnitude
+[56, 57, 400].each do |k|
+  g = buf.goertzel(k * SAMPLE_RATE / N, sample_rate: SAMPLE_RATE)
+  check((g - ref[k]).abs < ref[k] * 1e-3 + 1e-3, "bin #{k}: goertzel #{g.round(3)} = fft #{ref[k].round(3)}")
+end
+begin
+  buf.goertzel(SAMPLE_RATE, sample_rate: SAMPLE_RATE)
+  check false, "frequency past Nyquist rejected"
+rescue ArgumentError
+  check true, "frequency past Nyquist rejected"
+end
+
+# A slow tone on a large offset: 0.4985 Hz (a 1 m pendulum) sampled at 200 Hz.
+# An FFT bin is 0.098 Hz wide at this length; the scan steps 0.02 Hz.
+slow = DSP::Buffer.new(2048)
+i = 0
+while i < 2048
+  slow[i] = 1000.0 + 50.0 * Math.sin(2 * Math::PI * 0.4985 * i / 200.0)
+  i += 1
+end
+got = slow.remove_mean!.hann!.goertzel_peak(0.2, 2.0, sample_rate: 200.0, steps: 90)
+check((got - 0.4985).abs < 0.001, "goertzel_peak 0.4985 Hz -> #{got.round(5)}")
+
+puts "== polyfit =="
+par = DSP::Buffer.new(200)
+i = 0
+while i < 200
+  par[i] = 3.0 + 0.5 * i + 0.01 * i * i
+  i += 1
+end
+c = par.polyfit(2)
+check((c[0] - 3.0).abs < 1e-3 && (c[1] - 0.5).abs < 1e-4 && (c[2] - 0.01).abs < 1e-6,
+      "parabola recovered (#{c.map { |x| x.round(5) }.join(', ')})")
+c = par.polyfit(2, 50, 100)
+check((c[0] - 53.0).abs < 1e-3 && (c[1] - 1.5).abs < 1e-4, "x counts from first")
+c = DSP::Buffer.from_array([1.0, 3.0, 5.0, 7.0]).polyfit(1)
+check(c.size == 2 && (c[1] - 2.0).abs < 1e-6, "line slope")
+begin
+  par.polyfit(2, 0, 2)
+  check false, "too few samples rejected"
+rescue ArgumentError
+  check true, "too few samples rejected"
+end
+
 puts "== steady state survives GC churn =="
 200.times do
   s = fft.forward!(DSP::Buffer.from_array(make_signal(440.0, N, SAMPLE_RATE)).hann!)

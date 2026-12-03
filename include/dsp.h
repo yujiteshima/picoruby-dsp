@@ -45,6 +45,24 @@ void DSP_magnitude(const float32_t *spec, float32_t *mag, uint32_t n);
  * carry the window's leakage and would otherwise win. */
 int32_t DSP_argmax(const float32_t *data, uint32_t n, uint32_t skip);
 
+float32_t DSP_mean(const float32_t *data, uint32_t n);
+
+/* Subtracts the mean in place and returns what it subtracted. A series that
+ * rides on a large offset (a distance sensor's standoff) leaks that offset
+ * into the lowest bins; this removes it at the source. */
+float32_t DSP_remove_mean_inplace(float32_t *buf, uint32_t n);
+
+/* |X(omega)| of the n samples, omega in radians per sample (0..pi): the same
+ * unnormalised magnitude DSP_magnitude gives for a bin, but at any frequency,
+ * not only at multiples of 2*pi/n, and without a transform table. data is
+ * left untouched. */
+float32_t DSP_goertzel(const float32_t *data, uint32_t n, float32_t omega);
+
+/* Least-squares polynomial through y[0..n-1] against x = 0, 1, ..., n-1.
+ * degree is 1 or 2; coef receives degree+1 values, constant term first.
+ * Returns 0 when there are not more samples than the degree. */
+int DSP_polyfit(const float32_t *y, uint32_t n, int degree, double *coef);
+
 #ifdef __cplusplus
 }
 #endif

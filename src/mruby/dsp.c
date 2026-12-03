@@ -136,6 +136,69 @@ mrb_buffer_set_array(mrb_state *mrb, mrb_value self)
   return self;
 }
 
+static mrb_value
+mrb_buffer_mean(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  return mrb_float_value(mrb, (mrb_float)DSP_mean(buf->data, buf->size));
+}
+
+static mrb_value
+mrb_buffer_remove_mean(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  DSP_remove_mean_inplace(buf->data, buf->size);
+  return self;
+}
+
+/* omega in radians per sample. The Ruby-level #goertzel takes hertz and a
+ * sample rate; a scan over many candidates calls this directly so that the
+ * conversion is not repeated per candidate. */
+static mrb_value
+mrb_buffer_goertzel_rad(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  mrb_float omega;
+  mrb_get_args(mrb, "f", &omega);
+  if (omega < 0.0 || omega > 3.14159265358979323846) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "frequency must lie between 0 and half the sample rate");
+  }
+  return mrb_float_value(mrb, (mrb_float)DSP_goertzel(buf->data, buf->size, (float32_t)omega));
+}
+
+/* polyfit(degree, first = 0, count = size - first) -> [c0, c1(, c2)]
+ * with x counted in samples from `first`. */
+static mrb_value
+mrb_buffer_polyfit(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  mrb_int degree, first = 0, count = -1;
+  double coef[3];
+  mrb_value ary;
+
+  mrb_get_args(mrb, "i|ii", &degree, &first, &count);
+  if (degree < 1 || degree > 2) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "degree must be 1 or 2");
+  }
+  if (first < 0 || (uint32_t)first >= buf->size) {
+    mrb_raisef(mrb, E_INDEX_ERROR, "index %i out of range", first);
+  }
+  if (count < 0) count = (mrb_int)buf->size - first;
+  if ((uint32_t)count > buf->size - (uint32_t)first) {
+    mrb_raisef(mrb, E_INDEX_ERROR, "%i samples from %i run past the buffer", count, first);
+  }
+  if (!DSP_polyfit(buf->data + first, (uint32_t)count, (int)degree, coef)) {
+    mrb_raisef(mrb, E_ARGUMENT_ERROR,
+               "degree %i needs more than %i samples", degree, degree);
+  }
+
+  ary = mrb_ary_new_capa(mrb, degree + 1);
+  for (mrb_int i = 0; i <= degree; i++) {
+    mrb_ary_push(mrb, ary, mrb_float_value(mrb, (mrb_float)coef[i]));
+  }
+  return ary;
+}
+
 /* ------------------------------------------------------------- Spectrum */
 
 static void
@@ -280,6 +343,10 @@ mrb_picoruby_dsp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM(argmax), mrb_buffer_argmax, MRB_ARGS_OPT(1));
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM(to_a), mrb_buffer_to_a, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM(set_array), mrb_buffer_set_array, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM(mean), mrb_buffer_mean, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM_B(remove_mean), mrb_buffer_remove_mean, MRB_ARGS_NONE());
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM(goertzel_rad), mrb_buffer_goertzel_rad, MRB_ARGS_REQ(1));
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM(polyfit), mrb_buffer_polyfit, MRB_ARGS_ARG(1, 2));
 
   struct RClass *class_Spectrum =
     mrb_define_class_under_id(mrb, mod_DSP, MRB_SYM(Spectrum), mrb->object_class);
