@@ -19,6 +19,15 @@ module DSP
     def goertzel_peak: (Float | Integer from, Float | Integer to, sample_rate: Float | Integer, ?steps: Integer) -> Float?
     # [c0, c1] or [c0, c1, c2] for y = c0 + c1*x + c2*x*x, x in samples from first
     def polyfit: (Integer degree, ?Integer first, ?Integer count) -> Array[Float]
+    # Linear interpolation at start, start + step, ...; positions count
+    # samples, or are in the unit of times when times is given.
+    def interp: (Integer count, Float | Integer start, Float | Integer step, ?Buffer? times) -> Buffer
+    def interp_into: (Buffer out, Float | Integer start, Float | Integer step, ?Buffer? times) -> Buffer
+    # Element k is the correlation at lag k - max_lag.
+    def xcorr: (Buffer other, Integer max_lag) -> Buffer
+    def xcorr_into: (Buffer out, Buffer other) -> Buffer
+    # Samples by which self is behind other.
+    def lag: (Buffer other, Integer max_lag, ?corr: Buffer?) -> Float
   end
 
   class FFT

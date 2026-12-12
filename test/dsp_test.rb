@@ -164,7 +164,155 @@ class DSPTest < Picotest::Test
     assert_raise(IndexError) { buf.polyfit(1, 4, 8) }
   end
 
+  def test_interp_between_samples
+    buf = DSP::Buffer.from_array([0.0, 10.0, 20.0, 30.0])
+    out = buf.interp(7, 0.0, 0.5)
+    assert_equal 7, out.size
+    i = 0
+    while i < 7
+      assert_in_delta 5.0 * i, out[i], 1e-5
+      i += 1
+    end
+  end
+
+  def test_interp_holds_the_ends
+    out = DSP::Buffer.from_array([0.0, 10.0, 20.0, 30.0]).interp(4, -1.0, 2.0)
+    assert_in_delta 0.0, out[0], 1e-6     # position -1: before the first sample
+    assert_in_delta 10.0, out[1], 1e-6
+    assert_in_delta 30.0, out[2], 1e-6
+    assert_in_delta 30.0, out[3], 1e-6    # position 5: after the last
+  end
+
+  # Samples taken at uneven times, read back on an even grid.
+  def test_interp_with_sample_times
+    times = DSP::Buffer.from_array([0.0, 0.1, 0.3, 0.6])
+    buf = DSP::Buffer.from_array([1.0, 1.2, 1.6, 2.2])    # 1 + 2t
+    out = buf.interp(7, 0.0, 0.1, times)
+    i = 0
+    while i < 7
+      assert_in_delta 1.0 + 0.2 * i, out[i], 1e-5
+      i += 1
+    end
+  end
+
+  def test_interp_into_fills_the_given_buffer
+    buf = DSP::Buffer.from_array([0.0, 2.0])
+    out = DSP::Buffer.new(3)
+    assert_equal out.object_id, buf.interp_into(out, 0.0, 0.5).object_id
+    assert_in_delta 1.0, out[1], 1e-6
+    assert_in_delta 0.0, buf[0], 1e-6
+    assert_in_delta 2.0, buf[1], 1e-6
+  end
+
+  # 3 Hz sampled at 30 Hz, brought to 200 Hz, against the sine itself. A
+  # chord across a tenth of a cycle is at most 0.049 off the curve.
+  def test_interp_changes_the_sample_rate
+    out = sine(60, 3.0, 30.0).interp(380, 0.0, 30.0 / 200.0)
+    worst = 0.0
+    i = 0
+    while i < 380
+      d = out[i] - Math.sin(2 * Math::PI * 3.0 * i / 200.0)
+      d = -d if d < 0
+      worst = d if d > worst
+      i += 1
+    end
+    assert_true worst < 0.05
+  end
+
+  def test_interp_rejects_bad_arguments
+    buf = DSP::Buffer.from_array([0.0, 1.0, 2.0])
+    out = DSP::Buffer.new(4)
+    assert_raise(ArgumentError) { buf.interp_into(out, 0.0, 0.0) }
+    assert_raise(ArgumentError) { buf.interp_into(out, 0.0, -1.0) }
+    assert_raise(ArgumentError) { buf.interp_into(buf, 0.0, 1.0) }
+    assert_raise(ArgumentError) { buf.interp_into(out, 0.0, 1.0, DSP::Buffer.new(2)) }
+    backwards = DSP::Buffer.from_array([0.0, 2.0, 1.0])
+    assert_raise(ArgumentError) { buf.interp_into(out, 0.0, 1.0, backwards) }
+    assert_raise(TypeError) { buf.interp_into([0.0], 0.0, 1.0) }
+  end
+
+  def test_xcorr_values
+    a = DSP::Buffer.from_array([1.0, 2.0, 3.0])
+    b = DSP::Buffer.from_array([0.0, 1.0, 0.5])
+    r = a.xcorr(b, 2)
+    assert_equal 5, r.size
+    expect = [0.5, 2.0, 3.5, 3.0, 0.0]      # lags -2..2
+    i = 0
+    while i < 5
+      assert_in_delta expect[i], r[i], 1e-6
+      i += 1
+    end
+  end
+
+  def test_xcorr_into_rejects_bad_buffers
+    a = DSP::Buffer.new(8)
+    assert_raise(ArgumentError) { a.xcorr_into(DSP::Buffer.new(4), a) }
+    assert_raise(ArgumentError) { a.xcorr_into(a, DSP::Buffer.new(7)) }
+    assert_raise(TypeError) { a.xcorr_into(DSP::Buffer.new(3), nil) }
+  end
+
+  def test_lag_whole_samples
+    a = bump(128, 47.0, 5.0)
+    b = bump(128, 40.0, 5.0)
+    assert_in_delta 7.0, a.lag(b, 20), 0.01
+    assert_in_delta(-7.0, b.lag(a, 20), 0.01)
+    assert_in_delta 0.0, a.lag(a, 20), 0.01
+  end
+
+  def test_lag_fraction_of_a_sample
+    a = bump(256, 112.3, 8.0)
+    b = bump(256, 100.0, 8.0)
+    assert_in_delta 12.3, a.lag(b, 30), 0.05
+  end
+
+  def test_lag_with_reused_corr
+    a = bump(128, 47.0, 5.0)
+    b = bump(128, 40.0, 5.0)
+    corr = DSP::Buffer.new(41)
+    assert_in_delta 7.0, a.lag(b, 20, corr: corr), 0.01
+    assert_equal 27, corr.argmax
+    assert_raise(ArgumentError) { a.lag(b, 20, corr: DSP::Buffer.new(11)) }
+  end
+
+  # The use this is here for: one 8 Hz motion seen by a camera (about 30
+  # frames a second, at uneven times, 20 ms late) and by a 200 Hz sensor.
+  def test_align_camera_series_with_lidar_series
+    fs = 200.0
+    late = 0.020
+    lidar = sine(512, 8.0, fs, 30.0, 400.0)
+    times = DSP::Buffer.new(80)
+    cam = DSP::Buffer.new(80)
+    i = 0
+    while i < 80
+      t = i / 30.0 + 0.004 * (i % 3)
+      times[i] = t
+      cam[i] = 120.0 + 25.0 * Math.sin(2 * Math::PI * 8.0 * (t - late))
+      i += 1
+    end
+    cam200 = cam.interp(512, 0.0, 1.0 / fs, times)
+    d = cam200.remove_mean!.lag(lidar.remove_mean!, 10)
+    assert_in_delta late * fs, d, 0.5
+
+    fft = DSP::FFT.new(512)
+    f_cam = fft.forward!(cam200.hann!).peak_frequency(sample_rate: fs)
+    f_lidar = fft.forward!(lidar.hann!).peak_frequency(sample_rate: fs)
+    assert_in_delta 8.0, f_lidar, 0.05
+    assert_in_delta f_lidar, f_cam, 0.1
+  end
+
   private
+
+  # A single smooth pulse: unlike a sine, it has one lag at which it matches.
+  def bump(n, centre, width)
+    buf = DSP::Buffer.new(n)
+    i = 0
+    while i < n
+      u = (i - centre) / width
+      buf[i] = Math.exp(-0.5 * u * u)
+      i += 1
+    end
+    buf
+  end
 
   def sine(n, freq, fs, amp = 1.0, offset = 0.0)
     buf = DSP::Buffer.new(n)

@@ -199,6 +199,66 @@ mrb_buffer_polyfit(mrb_state *mrb, mrb_value self)
   return ary;
 }
 
+/* The core in src/dsp_align.c returns a status; this is where it becomes
+ * a Ruby exception. */
+static void
+dsp_check(mrb_state *mrb, dsp_status_t st)
+{
+  if (st != DSP_OK) mrb_raise(mrb, E_ARGUMENT_ERROR, DSP_status_message(st));
+}
+
+static dsp_buffer_t *
+buffer_arg(mrb_state *mrb, mrb_value obj)
+{
+  dsp_buffer_t *buf = (dsp_buffer_t *)mrb_data_get_ptr(mrb, obj, &dsp_buffer_type);
+  if (!buf) mrb_raise(mrb, E_TYPE_ERROR, "expected a DSP::Buffer");
+  return buf;
+}
+
+/* interp_into(out, start, step, times = nil) -> out
+ * Fills out with this series read at start, start + step, ... Without times
+ * the positions count samples of this buffer; with times (a Buffer as long
+ * as this one) they are in the unit the times are in. */
+static mrb_value
+mrb_buffer_interp_into(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  mrb_value dst, times = mrb_nil_value();
+  mrb_float start, step;
+  dsp_buffer_t *out, *t = NULL;
+
+  mrb_get_args(mrb, "off|o", &dst, &start, &step, &times);
+  out = buffer_arg(mrb, dst);
+  if (!mrb_nil_p(times)) {
+    t = buffer_arg(mrb, times);
+    if (t->size != buf->size) {
+      mrb_raisef(mrb, E_ARGUMENT_ERROR, "%i times for %i samples",
+                 (mrb_int)t->size, (mrb_int)buf->size);
+    }
+  }
+  dsp_check(mrb, DSP_interp_linear(t ? t->data : NULL, buf->data, buf->size,
+                                   (double)start, (double)step,
+                                   out->data, out->size));
+  return dst;
+}
+
+/* xcorr_into(out, other) -> out
+ * out[k] is the correlation at lag k - out.size / 2; out.size must be odd. */
+static mrb_value
+mrb_buffer_xcorr_into(mrb_state *mrb, mrb_value self)
+{
+  dsp_buffer_t *buf = buffer_ptr(mrb, self);
+  mrb_value dst, other;
+  dsp_buffer_t *out, *b;
+
+  mrb_get_args(mrb, "oo", &dst, &other);
+  out = buffer_arg(mrb, dst);
+  b = buffer_arg(mrb, other);
+  dsp_check(mrb, DSP_xcorr(buf->data, buf->size, b->data, b->size,
+                           out->data, out->size));
+  return dst;
+}
+
 /* ------------------------------------------------------------- Spectrum */
 
 static void
@@ -347,6 +407,8 @@ mrb_picoruby_dsp_gem_init(mrb_state *mrb)
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM_B(remove_mean), mrb_buffer_remove_mean, MRB_ARGS_NONE());
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM(goertzel_rad), mrb_buffer_goertzel_rad, MRB_ARGS_REQ(1));
   mrb_define_method_id(mrb, class_Buffer, MRB_SYM(polyfit), mrb_buffer_polyfit, MRB_ARGS_ARG(1, 2));
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM(interp_into), mrb_buffer_interp_into, MRB_ARGS_ARG(3, 1));
+  mrb_define_method_id(mrb, class_Buffer, MRB_SYM(xcorr_into), mrb_buffer_xcorr_into, MRB_ARGS_REQ(2));
 
   struct RClass *class_Spectrum =
     mrb_define_class_under_id(mrb, mod_DSP, MRB_SYM(Spectrum), mrb->object_class);

@@ -17,7 +17,7 @@ plain mruby:
 |---|---|
 | PicoRuby, POSIX build | works |
 | PicoRuby, R2P2 on pico2 / pico2_w (RP2350) | works, with the FPU enabled |
-| plain mruby (tested against 4.0.0) | works |
+| plain mruby (tested against 4.0.0 and 3.4.0) | works |
 | PicoRuby `femtoruby` / mruby-c VM | not supported (compile-time error) |
 
 Nothing here reaches into PicoRuby-internal API — the binding is stock mruby C
@@ -45,8 +45,10 @@ spectrum.peak_frequency(sample_rate: 8000)  #=> 439.59...
 | | `#hann!`, `#argmax(skip = 0)` | C |
 | | `#mean`, `#remove_mean!` | C |
 | | `#goertzel_rad(omega)`, `#polyfit(degree, first = 0, count = rest)` | C |
+| | `#interp_into(out, start, step, times = nil)`, `#xcorr_into(out, other)` | C |
 | | `.from_array`, `#each`, `#max` | Ruby |
 | | `#goertzel(freq, sample_rate:)`, `#goertzel_peak(from, to, sample_rate:, steps: 64)` | Ruby over C |
+| | `#interp(count, start, step, times = nil)`, `#xcorr(other, max_lag)`, `#lag(other, max_lag, corr: nil)` | Ruby over C |
 | `DSP::FFT` | `.new(size)`, `#forward!(buffer)` | C (CMSIS-DSP) |
 | `DSP::Spectrum` | `#magnitude_into(buffer)`, `#size`, `#bins` | C |
 | | `#magnitude`, `#peak_frequency(sample_rate:, min_bin:, mag:)`, `#bin_width` | Ruby |
@@ -120,6 +122,55 @@ c0, c1     = buf.polyfit(1, 40, 100)   # 100 samples starting at 40
 Least squares, degree 1 or 2, in C and in double. With distance samples of
 a falling object, `2 * c2 * sample_rate**2` is g; with degree 1, `c1 *
 sample_rate` is a speed.
+
+## Two sensors, one time base
+
+A camera's brightness series comes at about 30 frames a second, at whatever
+times the frames arrived; a single-point LiDAR's comes at 200 Hz. Before
+their FFT peaks can be compared, both have to be on one time base, and it
+helps to know how far apart they are on it.
+
+```ruby
+# cam: one brightness value per frame; cam_t: when each frame was taken, in
+# seconds from the start of the window. lidar: 512 samples at 200 Hz.
+cam200 = cam.interp(512, 0.0, 1.0 / 200, cam_t)       # camera, at 200 Hz
+d = cam200.remove_mean!.lag(lidar.remove_mean!, 10)   # in samples, a Float
+d / 200.0                                             # the camera is this many seconds behind
+```
+
+`#interp` reads a series at evenly spaced positions by linear
+interpolation. With a buffer of sample times, as above, `start` and `step`
+are in the unit of those times, which must be strictly increasing. Without
+one, they count samples: `buf.interp(n, 0.0, 30.0 / 200)` takes an evenly
+sampled 30 Hz series to 200 Hz. Positions before the first sample or after
+the last take the end value; nothing is extrapolated. Times are float32
+like every other sample, so count them from the start of the window, not
+from 1970.
+
+`#xcorr(other, max_lag)` is the cross-correlation at lags
+`-max_lag..max_lag`: element `k` is the sum of `self[i + lag] * other[i]`
+at `lag = k - max_lag`, not normalised. `#lag` is where it peaks, refined
+by a parabola through the peak and its two neighbours, so it resolves a
+fraction of a sample (a pulse 12.3 samples late comes back as 12.2996).
+It is positive when `self` is the later of the two.
+
+Two things decide whether the lag means anything. Take the mean out of
+both series first: two series riding on offsets correlate best where they
+overlap most, which is lag 0. And a periodic signal matches itself again
+one period later, so keep `max_lag` under half a period — the fan at 8 Hz
+and 200 Hz repeats every 25 samples, hence the 10 above.
+
+`#interp_into(out, ...)`, `#xcorr_into(out, other)` and `lag(..., corr:)`
+write into buffers you keep, for a loop that should not allocate. The
+correlation is computed directly, one sum per lag, so it takes any
+lengths and costs `size × (2 × max_lag + 1)` multiply-adds. On an M-series
+Mac under plain mruby 4.0.0, against the same loops written in Ruby over
+the `Buffer` (`bench/align_bench.rb`):
+
+| 2048 samples at 200 Hz | C | Ruby loop | |
+|---|---|---|---|
+| `interp_into`, 309 frames with times | 0.0025 ms | 0.68 ms | 271× |
+| `xcorr_into`, 201 lags | 0.203 ms | 24.6 ms | 121× |
 
 ## Three things worth knowing
 
