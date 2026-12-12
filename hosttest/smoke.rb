@@ -148,6 +148,109 @@ rescue ArgumentError
   check true, "too few samples rejected"
 end
 
+puts "== interp =="
+ramp = DSP::Buffer.from_array([0.0, 10.0, 20.0, 30.0])
+o = ramp.interp(7, 0.0, 0.5)
+check(o.size == 7 && (o[1] - 5.0).abs < 1e-5 && (o[5] - 25.0).abs < 1e-5, "halfway points")
+o = ramp.interp(4, -1.0, 2.0)
+check((o[0] - 0.0).abs < 1e-6 && (o[3] - 30.0).abs < 1e-6, "ends are held")
+tm = DSP::Buffer.from_array([0.0, 0.1, 0.3, 0.6])
+o = DSP::Buffer.from_array([1.0, 1.2, 1.6, 2.2]).interp(7, 0.0, 0.1, tm)
+check((o[2] - 1.4).abs < 1e-5 && (o[5] - 2.0).abs < 1e-5, "uneven sample times")
+begin
+  ramp.interp_into(DSP::Buffer.new(4), 0.0, 1.0, DSP::Buffer.from_array([0.0, 2.0, 1.0, 3.0]))
+  check false, "times going backwards rejected"
+rescue ArgumentError => e
+  check true, "times going backwards rejected (#{e.message})"
+end
+o = DSP::Buffer.from_array([100000000.0, 1.0, 5.0]).interp(3, 0.0, 1.0, DSP::Buffer.from_array([0.0, 1.0, 2.0]))
+check(o[1] == 1.0, "a position on a sample is that sample (#{o.to_a.join(', ')})")
+o = DSP::Buffer.from_array([1.0, 2.0, Float::INFINITY, 4.0]).interp(4, 0.0, 1.0)
+check(o[1] == 2.0 && o[3] == 4.0, "and stays clear of an infinite neighbour (#{o.to_a.join(', ')})")
+begin
+  ramp.interp_into(ramp, 0.0, 1.0)
+  check false, "interp into itself rejected"
+rescue ArgumentError
+  check true, "interp into itself rejected"
+end
+
+puts "== xcorr / lag =="
+r = DSP::Buffer.from_array([1.0, 2.0, 3.0]).xcorr(DSP::Buffer.from_array([0.0, 1.0, 0.5]), 2)
+check(r.size == 5 && (r[0] - 0.5).abs < 1e-6 && (r[2] - 3.5).abs < 1e-6 && (r[3] - 3.0).abs < 1e-6,
+      "xcorr values (#{r.to_a.join(', ')})")
+begin
+  r.xcorr_into(DSP::Buffer.new(4), r)
+  check false, "even lag count rejected"
+rescue ArgumentError
+  check true, "even lag count rejected"
+end
+begin
+  r.xcorr_into(r, DSP::Buffer.new(3))
+  check false, "xcorr into itself rejected"
+rescue ArgumentError => e
+  check e.message == "the output buffer must not be one of the inputs", "xcorr into itself rejected (#{e.message})"
+end
+big = 2147483647
+big = (big + 1) * 2
+begin
+  DSP::Buffer.new(big)
+  check false, "size past 32 bits rejected"
+rescue ArgumentError, RangeError, TypeError => e
+  check true, "size past 32 bits rejected (#{e.class}: #{e.message})"
+end
+
+def bump(n, centre, width)
+  buf = DSP::Buffer.new(n)
+  i = 0
+  while i < n
+    u = (i - centre) / width
+    buf[i] = Math.exp(-0.5 * u * u)
+    i += 1
+  end
+  buf
+end
+d = bump(128, 47.0, 5.0).lag(bump(128, 40.0, 5.0), 20)
+check((d - 7.0).abs < 0.01, "lag of 7 samples -> #{d.round(4)}")
+d = bump(128, 40.0, 5.0).lag(bump(128, 47.0, 5.0), 20)
+check((d + 7.0).abs < 0.01, "and -7 the other way round -> #{d.round(4)}")
+d = bump(256, 112.3, 8.0).lag(bump(256, 100.0, 8.0), 30)
+check((d - 12.3).abs < 0.05, "lag of 12.3 samples -> #{d.round(4)}")
+check bump(128, 55.0, 5.0).lag(bump(128, 40.0, 5.0), 10).nil?, "a lag of 15 with max_lag 10 is nil"
+check DSP::Buffer.new(100).lag(bump(100, 40.0, 5.0), 10).nil?, "a flat series has no lag: nil"
+nan = bump(128, 47.0, 5.0)
+nan[60] = Float::NAN
+check nan.lag(bump(128, 40.0, 5.0), 20).nil?, "a NaN sample gives nil"
+neg = DSP::Buffer.new(32)
+pos = DSP::Buffer.new(32)
+neg[13] = -1.0
+pos[10] = 1.0
+check neg.lag(pos, 8).nil?, "nothing above zero gives nil"
+
+# One 8 Hz motion seen by a camera (about 30 frames a second, at uneven
+# times, 20 ms late) and by a 200 Hz sensor.
+lidar = DSP::Buffer.new(512)
+i = 0
+while i < 512
+  lidar[i] = 400.0 + 30.0 * Math.sin(2 * Math::PI * 8.0 * i / 200.0)
+  i += 1
+end
+times = DSP::Buffer.new(80)
+cam = DSP::Buffer.new(80)
+i = 0
+while i < 80
+  t = i / 30.0 + 0.004 * (i % 3)
+  times[i] = t
+  cam[i] = 120.0 + 25.0 * Math.sin(2 * Math::PI * 8.0 * (t - 0.020))
+  i += 1
+end
+cam200 = cam.interp(512, 0.0, 1.0 / 200.0, times)
+d = cam200.remove_mean!.lag(lidar.remove_mean!, 10)
+check((d - 4.0).abs < 0.5, "camera is 20 ms = 4 samples behind -> #{d.round(3)}")
+fft512 = DSP::FFT.new(512)
+f_cam = fft512.forward!(cam200.hann!).peak_frequency(sample_rate: 200.0)
+f_lidar = fft512.forward!(lidar.hann!).peak_frequency(sample_rate: 200.0)
+check((f_cam - f_lidar).abs < 0.1, "FFT peaks agree: camera #{f_cam.round(3)} Hz, lidar #{f_lidar.round(3)} Hz")
+
 puts "== steady state survives GC churn =="
 200.times do
   s = fft.forward!(DSP::Buffer.from_array(make_signal(440.0, N, SAMPLE_RATE)).hann!)

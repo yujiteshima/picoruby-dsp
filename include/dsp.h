@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "arm_math.h"
+#include "dsp_align.h"   /* interpolation and cross-correlation */
 
 #ifdef __cplusplus
 extern "C" {
