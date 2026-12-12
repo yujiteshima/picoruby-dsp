@@ -26,8 +26,9 @@ module DSP
     # Element k is the correlation at lag k - max_lag.
     def xcorr: (Buffer other, Integer max_lag) -> Buffer
     def xcorr_into: (Buffer out, Buffer other) -> Buffer
-    # Samples by which self is behind other.
-    def lag: (Buffer other, Integer max_lag, ?corr: Buffer?) -> Float
+    # Samples by which self is behind other; nil when there is no peak
+    # inside the range.
+    def lag: (Buffer other, Integer max_lag, ?corr: Buffer?) -> Float?
   end
 
   class FFT

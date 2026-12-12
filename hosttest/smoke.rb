@@ -163,6 +163,10 @@ begin
 rescue ArgumentError => e
   check true, "times going backwards rejected (#{e.message})"
 end
+o = DSP::Buffer.from_array([100000000.0, 1.0, 5.0]).interp(3, 0.0, 1.0, DSP::Buffer.from_array([0.0, 1.0, 2.0]))
+check(o[1] == 1.0, "a position on a sample is that sample (#{o.to_a.join(', ')})")
+o = DSP::Buffer.from_array([1.0, 2.0, Float::INFINITY, 4.0]).interp(4, 0.0, 1.0)
+check(o[1] == 2.0 && o[3] == 4.0, "and stays clear of an infinite neighbour (#{o.to_a.join(', ')})")
 begin
   ramp.interp_into(ramp, 0.0, 1.0)
   check false, "interp into itself rejected"
@@ -179,6 +183,20 @@ begin
   check false, "even lag count rejected"
 rescue ArgumentError
   check true, "even lag count rejected"
+end
+begin
+  r.xcorr_into(r, DSP::Buffer.new(3))
+  check false, "xcorr into itself rejected"
+rescue ArgumentError => e
+  check e.message == "the output buffer must not be one of the inputs", "xcorr into itself rejected (#{e.message})"
+end
+big = 2147483647
+big = (big + 1) * 2
+begin
+  DSP::Buffer.new(big)
+  check false, "size past 32 bits rejected"
+rescue ArgumentError, RangeError, TypeError => e
+  check true, "size past 32 bits rejected (#{e.class}: #{e.message})"
 end
 
 def bump(n, centre, width)
@@ -197,6 +215,16 @@ d = bump(128, 40.0, 5.0).lag(bump(128, 47.0, 5.0), 20)
 check((d + 7.0).abs < 0.01, "and -7 the other way round -> #{d.round(4)}")
 d = bump(256, 112.3, 8.0).lag(bump(256, 100.0, 8.0), 30)
 check((d - 12.3).abs < 0.05, "lag of 12.3 samples -> #{d.round(4)}")
+check bump(128, 55.0, 5.0).lag(bump(128, 40.0, 5.0), 10).nil?, "a lag of 15 with max_lag 10 is nil"
+check DSP::Buffer.new(100).lag(bump(100, 40.0, 5.0), 10).nil?, "a flat series has no lag: nil"
+nan = bump(128, 47.0, 5.0)
+nan[60] = Float::NAN
+check nan.lag(bump(128, 40.0, 5.0), 20).nil?, "a NaN sample gives nil"
+neg = DSP::Buffer.new(32)
+pos = DSP::Buffer.new(32)
+neg[13] = -1.0
+pos[10] = 1.0
+check neg.lag(pos, 8).nil?, "nothing above zero gives nil"
 
 # One 8 Hz motion seen by a camera (about 30 frames a second, at uneven
 # times, 20 ms late) and by a 200 Hz sensor.

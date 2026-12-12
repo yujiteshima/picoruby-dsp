@@ -134,8 +134,8 @@ helps to know how far apart they are on it.
 # cam: one brightness value per frame; cam_t: when each frame was taken, in
 # seconds from the start of the window. lidar: 512 samples at 200 Hz.
 cam200 = cam.interp(512, 0.0, 1.0 / 200, cam_t)       # camera, at 200 Hz
-d = cam200.remove_mean!.lag(lidar.remove_mean!, 10)   # in samples, a Float
-d / 200.0                                             # the camera is this many seconds behind
+d = cam200.remove_mean!.lag(lidar.remove_mean!, 10)   # in samples, a Float, or nil
+d / 200.0 if d                                        # the camera is this many seconds behind
 ```
 
 `#interp` reads a series at evenly spaced positions by linear
@@ -154,15 +154,50 @@ by a parabola through the peak and its two neighbours, so it resolves a
 fraction of a sample (a pulse 12.3 samples late comes back as 12.2996).
 It is positive when `self` is the later of the two.
 
-Two things decide whether the lag means anything. Take the mean out of
-both series first: two series riding on offsets correlate best where they
-overlap most, which is lag 0. And a periodic signal matches itself again
-one period later, so keep `max_lag` under half a period — the fan at 8 Hz
-and 200 Hz repeats every 25 samples, hence the 10 above.
+`#lag` returns `nil`, as `peak_frequency` and `goertzel_peak` do, when
+there is no peak to report: the largest correlation is at `-max_lag` or
+`max_lag` (the true lag is out of range, so `max_lag` must be larger than
+the lag you expect, not equal to it), nothing correlates above zero (a
+flat series, or two that never move together), or a NaN or an infinity
+among the samples reached the peak.
+
+Four things decide whether a lag that does come back means anything:
+
+- **Take the mean out of both series first.** Two series riding on offsets
+  correlate best where they overlap most, which is lag 0.
+- **Both series must move the same way.** `#lag` looks for the largest
+  positive correlation. Whether brightness rises or falls as a blade comes
+  nearer depends on the scene, and if it falls where the distance rises,
+  negate one series before asking. For a periodic signal an inverted
+  series is indistinguishable from one shifted by half a period, so
+  nothing here can notice: brightness inverted and 4 samples late, at
+  8 Hz and 200 Hz, comes back as −8.47, not 4.
+- **Keep `max_lag` under half a period.** A periodic signal matches itself
+  again one period later. The fan at 8 Hz and 200 Hz repeats every 25
+  samples, hence the 10 above.
+- **The window needs several periods of the signal.** The sums are raw,
+  so every lag away from 0 has fewer terms, and that pulls the peak toward
+  0. The pull grows with the period and shrinks with the number of periods
+  in the window. Sines with a true lag of 4.30 samples at 200 Hz,
+  `max_lag` 10:
+
+  | | 512 samples | 2048 samples |
+  |---|---|---|
+  | 8 Hz | 4.27 (20 periods) | 4.29 (82 periods) |
+  | 2 Hz | 4.20 (5 periods) | 4.28 (20 periods) |
+  | 1 Hz | 4.01 (2.6 periods) | 3.84 (10 periods) |
+  | 0.5 Hz | 0.32 (1.3 periods) | 3.52 (5 periods) |
+
+  Dividing each sum by its number of terms does not reliably undo this.
 
 `#interp_into(out, ...)`, `#xcorr_into(out, other)` and `lag(..., corr:)`
-write into buffers you keep, for a loop that should not allocate. The
-correlation is computed directly, one sum per lag, so it takes any
+write into buffers you keep, so that a loop does not allocate a Buffer
+per pass. That is the allocation that matters, kilobytes at a time; it
+is not none at all. On a build where a Float is a heap object (pico2:
+32-bit word boxing with a double `mrb_float`), `#lag` still makes a few
+of them per call, as `peak_frequency(mag:)` does.
+
+The correlation is computed directly, one sum per lag, so it takes any
 lengths and costs `size × (2 × max_lag + 1)` multiply-adds. On an M-series
 Mac under plain mruby 4.0.0, against the same loops written in Ruby over
 the `Buffer` (`bench/align_bench.rb`):

@@ -34,6 +34,11 @@ buffer_alloc(mrb_state *mrb, mrb_value self, mrb_int size)
   dsp_buffer_t *buf;
 
   if (size < 1) mrb_raise(mrb, E_ARGUMENT_ERROR, "size must be positive");
+  /* The size is kept in a uint32_t. Where mrb_int is 64 bits, a larger
+   * request would be cut down to its low 32 bits after the allocation. */
+  if ((uint64_t)size > (uint64_t)UINT32_MAX) {
+    mrb_raise(mrb, E_ARGUMENT_ERROR, "size too large");
+  }
 
   mrb_data_init(self, NULL, &dsp_buffer_type);
   buf = (dsp_buffer_t *)mrb_malloc(mrb, sizeof(dsp_buffer_t));
