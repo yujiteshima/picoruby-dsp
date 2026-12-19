@@ -8,7 +8,7 @@ the time domain). What it does not ship is the layer underneath those: a typed
 contiguous float buffer, an FFT, and the handful of operations that turn a
 window of samples into a frequency. That is what this gem is.
 
-Status: **v0.1 in development.**
+Status: **v0.2.0.**
 
 Builds against the mruby VM, whether that VM is embedded in PicoRuby or is
 plain mruby:
@@ -49,9 +49,9 @@ spectrum.peak_frequency(sample_rate: 8000)  #=> 439.59...
 | | `.from_array`, `#each`, `#max` | Ruby |
 | | `#goertzel(freq, sample_rate:)`, `#goertzel_peak(from, to, sample_rate:, steps: 64)` | Ruby over C |
 | | `#interp(count, start, step, times = nil)`, `#xcorr(other, max_lag)`, `#lag(other, max_lag, corr: nil)` | Ruby over C |
-| `DSP::FFT` | `.new(size)`, `#forward!(buffer)` | C (CMSIS-DSP) |
+| `DSP::FFT` | `.new(size)`, `#size`, `#forward!(buffer)` | C (CMSIS-DSP) |
 | `DSP::Spectrum` | `#magnitude_into(buffer)`, `#size`, `#bins` | C |
-| | `#magnitude`, `#peak_frequency(sample_rate:, min_bin:, mag:)`, `#bin_width` | Ruby |
+| | `#magnitude`, `#peak_frequency(sample_rate:, min_bin: 1, mag: nil)`, `#bin_width(sample_rate:)` | Ruby |
 
 Supported FFT sizes: 32, 64, 128, 256, 512, 1024, 2048, 4096.
 
@@ -108,6 +108,9 @@ in float32 the textbook form loses accuracy as the frequency approaches 0
 or Nyquist, which is exactly where this is used. Against a double-precision
 reference at 0.4985 Hz / 200 Hz over 4096 samples, the error is 7 × 10⁻⁷.
 
+`#goertzel` raises `ArgumentError` outside `0..sample_rate / 2`, and
+`#goertzel_peak` returns `nil` if `steps < 2` or `to <= from`.
+
 `#remove_mean!` is the other half of working at low frequency: a distance
 series rides on its standoff, and that offset leaks into every low
 candidate unless it is taken out first.
@@ -116,10 +119,10 @@ candidate unless it is taken out first.
 
 ```ruby
 c0, c1, c2 = buf.polyfit(2)            # y = c0 + c1*i + c2*i*i, i in samples
-c0, c1     = buf.polyfit(1, 40, 100)   # 100 samples starting at 40
+c0, c1     = buf.polyfit(1, 40, 100)   # 100 samples starting at 40; i counts from 0
 ```
 
-Least squares, degree 1 or 2, in C and in double. With distance samples of
+Least squares, degree 1 or 2 (requiring more than `degree` samples), in C and in double. With distance samples of
 a falling object, `2 * c2 * sample_rate**2` is g; with degree 1, `c1 *
 sample_rate` is a speed.
 

@@ -1,6 +1,7 @@
 MRuby::Gem::Specification.new('picoruby-dsp') do |spec|
   spec.license = 'MIT'
   spec.author  = 'Yuji Teshima'
+  spec.version = '0.2.0'
   spec.summary = 'Numerical / signal processing layer for PicoRuby'
 
   CMSIS_DSP_VERSION = 'v1.17.0'
